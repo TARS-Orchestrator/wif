@@ -95,6 +95,9 @@ const RED = "\x1b[31m";
 const BRIGHT_RED = "\x1b[91m";
 const INVERSE = "\x1b[7m";
 const CLEAR = "\x1b[2J\x1b[H";
+const MOVE_HOME = "\x1b[H";
+const ERASE_LINE = "\x1b[2K";
+const CLEAR_BELOW = "\x1b[J";
 const HIDE_CURSOR = "\x1b[?25l";
 const SHOW_CURSOR = "\x1b[?25h";
 
@@ -215,32 +218,47 @@ function colorIndexFor(location) {
 }
 
 function render(result, options, state = {}) {
+  const lines = renderLines(result, options, state);
+
+  if (options.noClear) {
+    process.stdout.write(`${lines.join("\n")}\n`);
+    return;
+  }
+
+  const frame = lines.map((line) => `${ERASE_LINE}${line}`).join("\n");
+  process.stdout.write(`${MOVE_HOME}${frame}\n${CLEAR_BELOW}`);
+}
+
+function renderLines(result, options, state = {}) {
   const now = new Date();
   const interval = formatDuration(options.intervalMs);
   const title = `${BOLD}wif${RESET} ${DIM}watching public outbound location every ${interval}${RESET}`;
   const updateText = state.fetching
     ? "Updating now..."
     : `Update in ${formatCountdown(state.nextFetchAt - Date.now())}`;
-
-  if (!options.noClear) process.stdout.write(CLEAR);
-
-  console.log(title);
-  console.log(`${DIM}${now.toLocaleString()}${RESET}`);
-  console.log("");
+  const lines = [
+    title,
+    `${DIM}${now.toLocaleString()}${RESET}`,
+    ""
+  ];
 
   if (state.error) {
-    console.log(`${BOLD}\x1b[31mFetch failed${RESET}`);
-    console.log(state.error.message);
-    console.log("");
-    console.log(`${DIM}${updateText}${RESET}`);
-    return;
+    lines.push(
+      `${BOLD}\x1b[31mFetch failed${RESET}`,
+      state.error.message,
+      "",
+      `${DIM}${updateText}${RESET}`
+    );
+    return lines;
   }
 
   if (!result) {
-    console.log(`${BOLD}Fetching current outbound location...${RESET}`);
-    console.log("");
-    console.log(`${DIM}${updateText}${RESET}`);
-    return;
+    lines.push(
+      `${BOLD}Fetching current outbound location...${RESET}`,
+      "",
+      `${DIM}${updateText}${RESET}`
+    );
+    return lines;
   }
 
   const { location, source } = result;
@@ -248,21 +266,24 @@ function render(result, options, state = {}) {
   const place = [location.city, location.region, location.country].filter(Boolean).join(", ");
   const alert = isAlertLocation(location);
 
-  console.log(`${DIM}source${RESET}   ${source}`);
-  console.log(`${DIM}ip${RESET}       ${value(location.ip)}`);
-  console.log(`${DIM}place${RESET}    ${highlight(value(place), colorIndex, state.frame, alert)}`);
-  console.log(`${DIM}city${RESET}     ${highlight(value(location.city), colorIndex, state.frame + 2, alert)}`);
-  console.log(`${DIM}region${RESET}   ${highlight(value(location.region), colorIndex, state.frame + 4, alert)}`);
-  console.log(`${DIM}country${RESET}  ${value(location.country)}`);
-  console.log(`${DIM}loc${RESET}      ${value(location.loc)}`);
-  console.log(`${DIM}org${RESET}      ${value(location.org)}`);
-  console.log(`${DIM}host${RESET}     ${value(location.hostname)}`);
-  console.log(`${DIM}postal${RESET}   ${value(location.postal)}`);
-  console.log(`${DIM}timezone${RESET} ${value(location.timezone)}`);
-  if (location.readme) console.log(`${DIM}readme${RESET}   ${location.readme}`);
-  console.log("");
-  if (alert) console.log(`${BRIGHT_RED}${BOLD}${alertLabel(state.frame)} China-region alert${RESET}`);
-  console.log(`${DIM}${updateText} · Press Ctrl+C to stop.${RESET}`);
+  lines.push(
+    `${DIM}source${RESET}   ${source}`,
+    `${DIM}ip${RESET}       ${value(location.ip)}`,
+    `${DIM}place${RESET}    ${highlight(value(place), colorIndex, state.frame, alert)}`,
+    `${DIM}city${RESET}     ${highlight(value(location.city), colorIndex, state.frame + 2, alert)}`,
+    `${DIM}region${RESET}   ${highlight(value(location.region), colorIndex, state.frame + 4, alert)}`,
+    `${DIM}country${RESET}  ${value(location.country)}`,
+    `${DIM}loc${RESET}      ${value(location.loc)}`,
+    `${DIM}org${RESET}      ${value(location.org)}`,
+    `${DIM}host${RESET}     ${value(location.hostname)}`,
+    `${DIM}postal${RESET}   ${value(location.postal)}`,
+    `${DIM}timezone${RESET} ${value(location.timezone)}`
+  );
+  if (location.readme) lines.push(`${DIM}readme${RESET}   ${location.readme}`);
+  lines.push("");
+  if (alert) lines.push(`${BRIGHT_RED}${BOLD}${alertLabel(state.frame)} China-region alert${RESET}`);
+  lines.push(`${DIM}${updateText} · Press Ctrl+C to stop.${RESET}`);
+  return lines;
 }
 
 function highlight(text, colorIndex, frame = 0, alert = false) {
@@ -344,6 +365,7 @@ async function main() {
   let nextFetchAt = Date.now();
 
   process.stdout.write(HIDE_CURSOR);
+  if (!options.noClear) process.stdout.write(CLEAR);
   process.on("SIGINT", () => {
     process.stdout.write(SHOW_CURSOR);
     process.stdout.write("\n");
