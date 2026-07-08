@@ -10,7 +10,9 @@ const FRAME_MS = 120;
 const ENDPOINTS = [
   {
     name: "ipinfo.io",
-    url: "https://ipinfo.io/json",
+    url: process.env.IPINFO_TOKEN
+      ? `https://ipinfo.io/json?token=${encodeURIComponent(process.env.IPINFO_TOKEN)}`
+      : "https://ipinfo.io/json",
     normalize: (data) => ({
       ip: data.ip,
       hostname: data.hostname,
@@ -22,6 +24,34 @@ const ENDPOINTS = [
       postal: data.postal,
       timezone: data.timezone,
       readme: data.readme
+    })
+  },
+  {
+    name: "ipapi.co",
+    url: "https://ipapi.co/json/",
+    normalize: (data) => ({
+      ip: data.ip,
+      city: data.city,
+      region: data.region,
+      country: data.country_code || data.country,
+      loc: data.latitude && data.longitude ? `${data.latitude},${data.longitude}` : undefined,
+      org: data.asn && data.org ? `${data.asn} ${data.org}` : data.org,
+      postal: data.postal,
+      timezone: data.timezone
+    })
+  },
+  {
+    name: "ip-api.com",
+    url: "http://ip-api.com/json/?fields=status,message,query,countryCode,regionName,city,lat,lon,isp,org,as,zip,timezone",
+    normalize: (data) => ({
+      ip: data.query,
+      city: data.city,
+      region: data.regionName,
+      country: data.countryCode,
+      loc: data.lat && data.lon ? String(data.lat) + "," + String(data.lon) : undefined,
+      org: data.as || data.org || data.isp,
+      postal: data.zip,
+      timezone: data.timezone
     })
   },
   {
@@ -103,7 +133,7 @@ const SHOW_CURSOR = "\x1b[?25h";
 
 function parseArgs(argv) {
   const options = {
-    intervalMs: 10_000,
+    intervalMs: 60_000,
     once: false,
     noClear: false
   };
@@ -162,7 +192,7 @@ Usage:
   wif --once
 
 Options:
-  -i, --interval <time>  Refresh interval, for example 5s, 30s, 1m. Default: 10s
+  -i, --interval <time>  Refresh interval, for example 5s, 30s, 1m. Default: 1m
   --once                Fetch once and exit
   --no-clear            Do not clear the terminal before each refresh
   -h, --help            Show this help
@@ -177,6 +207,11 @@ async function fetchLocation() {
       const { stdout } = await execFileAsync("curl", [
         "-sS",
         "-L",
+        "-4",
+        "--connect-timeout",
+        "5",
+        "--max-time",
+        "10",
         "-H",
         "accept: application/json",
         "-A",
@@ -186,9 +221,9 @@ async function fetchLocation() {
         timeout: 10_000,
         maxBuffer: 1024 * 1024
       });
-      const data = JSON.parse(stdout);
+      const data = parseJsonResponse(stdout, endpoint.name);
 
-      if (data.status >= 400 || data.error || data.success === false) {
+      if (data.status >= 400 || data.status === "fail" || data.error || data.success === false) {
         const reason = data.message || data.reason || data.error?.message || "request failed";
         throw new Error(`${data.status || ""} ${reason}`.trim());
       }
@@ -204,6 +239,17 @@ async function fetchLocation() {
   }
 
   throw new Error(errors.join(" | "));
+}
+
+function parseJsonResponse(stdout, source) {
+  const body = stdout.trim();
+
+  try {
+    return JSON.parse(body);
+  } catch {
+    const snippet = body.replace(/\s+/g, " ").slice(0, 120) || "(empty response)";
+    throw new Error(source + " returned non-JSON: " + snippet);
+  }
 }
 
 function colorIndexFor(location) {
